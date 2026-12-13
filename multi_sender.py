@@ -25,7 +25,7 @@ class MultiWindowSenderApp:
     def __init__(self, root):
         self.root = root
         self.root.title("多窗口单页管理 & 话术进度监控群发助手")
-        self.root.geometry("980x700")
+        self.root.geometry("980x720")
         self.root.resizable(True, True)
 
         self.is_running = False
@@ -37,7 +37,6 @@ class MultiWindowSenderApp:
         self.saved_line_idx = 0
         self.saved_win_idx = 0
         self.saved_loop_idx = 0
-        self.last_sent_line_idx = None  # 最近刚发完的那一行索引
 
         self._build_ui()
 
@@ -176,7 +175,7 @@ class MultiWindowSenderApp:
         self.lbl_current_line_box.pack(fill="x", pady=(0, 6))
 
         square_holder = tk.Frame(
-            frame_script_box, width=296, height=230, relief="groove", bd=1
+            frame_script_box, width=296, height=220, relief="groove", bd=1
         )
         square_holder.pack(fill="both", expand=True)
         square_holder.pack_propagate(False)
@@ -198,7 +197,7 @@ class MultiWindowSenderApp:
 
         ttk.Label(
             frame_script_box,
-            text="提示：点选某一行可快速设为“从头/指定行”起点",
+            text="提示：点选某一行可快速设为起始行号",
             foreground="gray",
             font=("Microsoft YaHei UI", 8),
         ).pack(anchor="w", pady=(4, 0))
@@ -218,7 +217,7 @@ class MultiWindowSenderApp:
         self.lbl_txt_info.grid(row=0, column=1, columnspan=5, sticky="w", padx=8)
 
         # 明确选择：从头开始 或 从现在暂停的位置开始
-        ttk.Label(frame_txt, text="开始方式:").grid(row=1, column=0, sticky="e", pady=6)
+        ttk.Label(frame_txt, text="开始方式:").grid(row=1, column=0, sticky="e", pady=5)
         self.var_start_mode = tk.StringVar(value="from_start")
         ttk.Radiobutton(
             frame_txt,
@@ -260,34 +259,51 @@ class MultiWindowSenderApp:
             row=2, column=5, sticky="w", padx=2
         )
 
-        ttk.Label(frame_txt, text="发送方式:").grid(row=3, column=0, sticky="e", pady=4)
+        # 分配模式（已补回）
+        ttk.Label(frame_txt, text="分配模式:").grid(row=3, column=0, sticky="e", pady=4)
+        self.var_send_mode = tk.StringVar(value="rotate_line")
+        ttk.Radiobutton(
+            frame_txt,
+            text="轮流发不同句 (1句→窗1, 2句→窗2)",
+            variable=self.var_send_mode,
+            value="rotate_line",
+        ).grid(row=3, column=1, columnspan=2, sticky="w")
+        ttk.Radiobutton(
+            frame_txt,
+            text="同句发遍所有窗 (1句→窗1, 1句→窗2)",
+            variable=self.var_send_mode,
+            value="same_line_all_win",
+        ).grid(row=3, column=3, columnspan=3, sticky="w")
+
+        # 发送方式
+        ttk.Label(frame_txt, text="发送方式:").grid(row=4, column=0, sticky="e", pady=4)
         self.var_exec_mode = tk.StringVar(value="background")
         ttk.Radiobutton(
             frame_txt,
             text="后台静默发 (不抢鼠标/不切窗口，推荐)",
             variable=self.var_exec_mode,
             value="background",
-        ).grid(row=3, column=1, columnspan=2, sticky="w")
+        ).grid(row=4, column=1, columnspan=2, sticky="w")
         ttk.Radiobutton(
             frame_txt,
             text="前台点击+粘贴 (兼容网页/特殊窗口)",
             variable=self.var_exec_mode,
             value="foreground",
-        ).grid(row=3, column=3, columnspan=3, sticky="w")
+        ).grid(row=4, column=3, columnspan=3, sticky="w")
 
         self.var_press_enter = tk.BooleanVar(value=True)
         ttk.Checkbutton(
             frame_txt,
             text="发送后自动按 Enter 回车",
             variable=self.var_press_enter,
-        ).grid(row=4, column=0, columnspan=2, sticky="w", pady=(4, 0))
+        ).grid(row=5, column=0, columnspan=2, sticky="w", pady=(4, 0))
 
         self.var_random_line = tk.BooleanVar(value=False)
         ttk.Checkbutton(
             frame_txt,
-            text="打乱 TXT 句序 (仅从头开始时生效)",
+            text="打乱 TXT 句序后再轮流发 (仅从头开始时生效)",
             variable=self.var_random_line,
-        ).grid(row=4, column=2, columnspan=3, sticky="w", pady=(4, 0))
+        ).grid(row=5, column=2, columnspan=3, sticky="w", pady=(4, 0))
 
         # ================= 4. 底部：运行控制 =================
         frame_ctrl = ttk.Frame(self.root, padding=(10, 6, 10, 10))
@@ -408,7 +424,6 @@ class MultiWindowSenderApp:
 
         self.targets.append({"hwnd": hwnd, "title": title, "x": x, "y": y, "mode": mode})
         self._rebuild_window_tabs()
-        # 自动切到刚添加的这一页
         if self.notebook.tabs():
             self.notebook.select(len(self.notebook.tabs()) - 1)
 
@@ -649,9 +664,9 @@ class MultiWindowSenderApp:
 
         if start_mode == "from_paused":
             start_line_idx = min(self.saved_line_idx, total_lines - 1)
+            start_win_idx = self.saved_win_idx % len(self.targets)
             start_loop_idx = min(self.saved_loop_idx, loops - 1)
         else:
-            # 若用户手动改了行号（大于1）则按指定行号起算，否则从头（第1行）开始
             if custom_line_num != 1:
                 if custom_line_num < 1 or custom_line_num > total_lines:
                     messagebox.showerror(
@@ -662,6 +677,7 @@ class MultiWindowSenderApp:
                 start_line_idx = custom_line_num - 1
             else:
                 start_line_idx = 0
+            start_win_idx = 0
             start_loop_idx = 0
 
         self.is_running = True
@@ -669,7 +685,15 @@ class MultiWindowSenderApp:
         self.btn_stop.config(state="normal")
         threading.Thread(
             target=self._send_worker,
-            args=(min_sec, max_sec, loops, start_loop_idx, start_line_idx, start_mode == "from_start"),
+            args=(
+                min_sec,
+                max_sec,
+                loops,
+                start_loop_idx,
+                start_line_idx,
+                start_win_idx,
+                start_mode == "from_start",
+            ),
             daemon=True,
         ).start()
 
@@ -677,9 +701,19 @@ class MultiWindowSenderApp:
         self.is_running = False
         self.lbl_run_status.config(text="状态：正在暂停并保存位置...", foreground="orange")
 
-    def _send_worker(self, min_sec, max_sec, loops, start_loop_idx, start_line_idx, allow_shuffle):
+    def _send_worker(
+        self,
+        min_sec,
+        max_sec,
+        loops,
+        start_loop_idx,
+        start_line_idx,
+        start_win_idx,
+        allow_shuffle,
+    ):
         total_sent = 0
         paused = False
+        send_mode = self.var_send_mode.get()
 
         base_lines = list(self.txt_lines)
         if self.var_random_line.get() and allow_shuffle and start_line_idx == 0:
@@ -692,50 +726,116 @@ class MultiWindowSenderApp:
 
             first_line = start_line_idx if loop_idx == start_loop_idx else 0
 
-            for line_idx in range(first_line, len(base_lines)):
-                if not self.is_running:
-                    paused = True
-                    self.saved_line_idx = line_idx
+            if send_mode == "rotate_line":
+                # 轮流发不同句：第1句→窗1，第2句→窗2...
+                for line_idx in range(first_line, len(base_lines)):
+                    if not self.is_running:
+                        paused = True
+                        self.saved_line_idx = line_idx
+                        self.saved_loop_idx = loop_idx
+                        break
+
+                    active_targets = list(self.targets)
+                    if not active_targets:
+                        paused = True
+                        self.saved_line_idx = line_idx
+                        self.saved_loop_idx = loop_idx
+                        break
+
+                    win_idx = line_idx % len(active_targets)
+                    target = active_targets[win_idx]
+                    line = base_lines[line_idx]
+
+                    sent_ok = self._send_line_to_target(line, target)
+                    if not sent_ok:
+                        continue
+
+                    total_sent += 1
+                    next_idx = line_idx + 1 if line_idx + 1 < len(base_lines) else 0
+                    self.saved_line_idx = next_idx
+                    self.saved_win_idx = next_idx % len(active_targets)
                     self.saved_loop_idx = loop_idx
-                    break
 
-                # 动态读取当前仍保留的窗口列表（支持运行中随时关闭窗口页）
-                active_targets = list(self.targets)
-                if not active_targets:
-                    paused = True
-                    self.saved_line_idx = line_idx
-                    self.saved_loop_idx = loop_idx
-                    break
-
-                target = active_targets[line_idx % len(active_targets)]
-                line = base_lines[line_idx]
-
-                sent_ok = self._send_line_to_target(line, target)
-                if not sent_ok:
-                    continue
-
-                total_sent += 1
-                next_idx = line_idx + 1 if line_idx + 1 < len(base_lines) else 0
-                self.saved_line_idx = next_idx
-                self.saved_loop_idx = loop_idx
-
-                win_num = (line_idx % len(active_targets)) + 1
-                self.root.after(
-                    0,
-                    lambda c=total_sent, l_idx=line_idx, wn=win_num, t=target["title"]: (
-                        self._refresh_script_box(active_idx=l_idx, sent_count=c),
-                        self.lbl_run_status.config(
-                            text=f"状态：运行中 (已发 {c} 条 | 刚发第{l_idx + 1}条 -> #{wn} {t[:10]})",
-                            foreground="green",
+                    win_num = win_idx + 1
+                    self.root.after(
+                        0,
+                        lambda c=total_sent, l_idx=line_idx, wn=win_num, t=target["title"]: (
+                            self._refresh_script_box(active_idx=l_idx, sent_count=c),
+                            self.lbl_run_status.config(
+                                text=f"状态：运行中 (已发 {c} 条 | 刚发第{l_idx + 1}条 -> #{wn} {t[:10]})",
+                                foreground="green",
+                            ),
                         ),
-                    ),
-                )
+                    )
 
-                delay = random.uniform(min_sec, max(min_sec, max_sec))
-                time.sleep(delay)
+                    delay = random.uniform(min_sec, max(min_sec, max_sec))
+                    time.sleep(delay)
 
-            if paused:
-                break
+                if paused:
+                    break
+            else:
+                # 同句发遍所有窗：同一句话依次发给列表里每个窗口，再换下一句
+                first_win = start_win_idx if loop_idx == start_loop_idx else 0
+                for line_idx in range(first_line, len(base_lines)):
+                    if not self.is_running:
+                        paused = True
+                        self.saved_line_idx = line_idx
+                        self.saved_win_idx = first_win
+                        self.saved_loop_idx = loop_idx
+                        break
+
+                    active_targets = list(self.targets)
+                    if not active_targets:
+                        paused = True
+                        self.saved_line_idx = line_idx
+                        self.saved_win_idx = first_win
+                        self.saved_loop_idx = loop_idx
+                        break
+
+                    line = base_lines[line_idx]
+                    w_start = (first_win if line_idx == first_line else 0) % len(active_targets)
+
+                    for w_idx in range(w_start, len(active_targets)):
+                        if not self.is_running:
+                            paused = True
+                            self.saved_line_idx = line_idx
+                            self.saved_win_idx = w_idx
+                            self.saved_loop_idx = loop_idx
+                            break
+
+                        target = active_targets[w_idx]
+                        sent_ok = self._send_line_to_target(line, target)
+                        if not sent_ok:
+                            continue
+
+                        total_sent += 1
+                        if w_idx + 1 < len(active_targets):
+                            self.saved_line_idx = line_idx
+                            self.saved_win_idx = w_idx + 1
+                        else:
+                            self.saved_line_idx = line_idx + 1 if line_idx + 1 < len(base_lines) else 0
+                            self.saved_win_idx = 0
+                        self.saved_loop_idx = loop_idx
+
+                        self.root.after(
+                            0,
+                            lambda c=total_sent, l_idx=line_idx, wn=w_idx + 1, t=target["title"]: (
+                                self._refresh_script_box(active_idx=l_idx, sent_count=c),
+                                self.lbl_run_status.config(
+                                    text=f"状态：运行中 (已发 {c} 条 | 第{l_idx + 1}条 -> #{wn} {t[:10]})",
+                                    foreground="green",
+                                ),
+                            ),
+                        )
+
+                        delay = random.uniform(min_sec, max(min_sec, max_sec))
+                        time.sleep(delay)
+
+                    if paused:
+                        break
+
+                if paused:
+                    break
 
         self.is_running = False
         self.root.after(0, self._on_finished, total_sent, paused)
@@ -753,6 +853,7 @@ class MultiWindowSenderApp:
             )
         else:
             self.saved_line_idx = 0
+            self.saved_win_idx = 0
             self.saved_loop_idx = 0
             self.lbl_pause_mark.config(text="暂停记录: 第1行")
             self.lbl_run_status.config(
