@@ -24,8 +24,8 @@ class MultiWindowSenderApp:
 
     def __init__(self, root):
         self.root = root
-        self.root.title("多窗口句柄坐标抓取 & TXT 群发助手")
-        self.root.geometry("820x620")
+        self.root.title("多窗口句柄坐标抓取 & TXT 轮流群发助手")
+        self.root.geometry("840x640")
         self.root.resizable(True, True)
 
         self.is_running = False
@@ -108,23 +108,25 @@ class MultiWindowSenderApp:
 
         # ================= 2. 中部：多窗口目标列表 =================
         frame_list = ttk.LabelFrame(
-            self.root, text="2. 待发送多窗口列表", padding=10
+            self.root, text="2. 待发送多窗口列表 (按顺序轮流接收下一句)", padding=10
         )
         frame_list.pack(fill="both", expand=True, padx=10, pady=5)
 
-        columns = ("hwnd", "title", "coord", "mode")
+        columns = ("order", "hwnd", "title", "coord", "mode")
         self.tree = ttk.Treeview(
             frame_list, columns=columns, show="headings", height=7
         )
+        self.tree.heading("order", text="轮次序号")
         self.tree.heading("hwnd", text="窗口句柄 (HWND)")
         self.tree.heading("title", text="窗口标题")
         self.tree.heading("coord", text="点击坐标 (X, Y)")
         self.tree.heading("mode", text="坐标模式")
 
-        self.tree.column("hwnd", width=120, anchor="center")
-        self.tree.column("title", width=340, anchor="w")
-        self.tree.column("coord", width=130, anchor="center")
-        self.tree.column("mode", width=110, anchor="center")
+        self.tree.column("order", width=70, anchor="center")
+        self.tree.column("hwnd", width=110, anchor="center")
+        self.tree.column("title", width=320, anchor="w")
+        self.tree.column("coord", width=120, anchor="center")
+        self.tree.column("mode", width=100, anchor="center")
         self.tree.pack(side="left", fill="both", expand=True)
 
         scrollbar = ttk.Scrollbar(
@@ -184,19 +186,36 @@ class MultiWindowSenderApp:
             row=1, column=5, sticky="w"
         )
 
+        ttk.Label(frame_txt, text="分配模式:").grid(
+            row=2, column=0, sticky="e", pady=4
+        )
+        self.var_send_mode = tk.StringVar(value="rotate_line")
+        ttk.Radiobutton(
+            frame_txt,
+            text="轮流发不同句 (1句→窗1, 2句→窗2)",
+            variable=self.var_send_mode,
+            value="rotate_line",
+        ).grid(row=2, column=1, columnspan=3, sticky="w")
+        ttk.Radiobutton(
+            frame_txt,
+            text="同句发遍所有窗 (1句→窗1, 1句→窗2)",
+            variable=self.var_send_mode,
+            value="same_line_all_win",
+        ).grid(row=2, column=4, columnspan=2, sticky="w")
+
         self.var_press_enter = tk.BooleanVar(value=True)
         ttk.Checkbutton(
             frame_txt,
             text="发送后自动按 Enter 回车",
             variable=self.var_press_enter,
-        ).grid(row=2, column=0, columnspan=2, sticky="w")
+        ).grid(row=3, column=0, columnspan=2, sticky="w", pady=(4, 0))
 
         self.var_random_line = tk.BooleanVar(value=False)
         ttk.Checkbutton(
             frame_txt,
-            text="随机抽取 TXT 行发送",
+            text="打乱 TXT 句序后再轮流发",
             variable=self.var_random_line,
-        ).grid(row=2, column=2, columnspan=2, sticky="w")
+        ).grid(row=3, column=2, columnspan=2, sticky="w", pady=(4, 0))
 
         # ================= 4. 底部：运行控制与日志 =================
         frame_ctrl = ttk.Frame(self.root, padding=10)
@@ -221,6 +240,14 @@ class MultiWindowSenderApp:
         self.lbl_run_status.pack(side="right")
 
     # ---------------- 核心功能逻辑 ----------------
+    def _refresh_tree_order(self):
+        self.tree.delete(*self.tree.get_children())
+        for idx, t in enumerate(self.targets, start=1):
+            mode_text = "客户区坐标" if t["mode"] == "client" else "屏幕坐标"
+            self.tree.insert(
+                "", "end", values=(idx, t["hwnd"], t["title"], f"({t['x']}, {t['y']})", mode_text)
+            )
+
     def start_pick_countdown(self):
         if self.is_picking:
             return
@@ -275,25 +302,22 @@ class MultiWindowSenderApp:
 
         title = self.var_title.get().strip() or "(无标题)"
         mode = self.var_coord_mode.get()
-        mode_text = "客户区坐标" if mode == "client" else "屏幕坐标"
 
         self.targets.append(
             {"hwnd": hwnd, "title": title, "x": x, "y": y, "mode": mode}
         )
-        self.tree.insert(
-            "", "end", values=(hwnd, title, f"({x}, {y})", mode_text)
-        )
+        self._refresh_tree_order()
 
     def remove_selected(self):
         selected = self.tree.selection()
-        for item in selected:
+        for item in reversed(selected):
             idx = self.tree.index(item)
-            self.tree.delete(item)
             del self.targets[idx]
+        self._refresh_tree_order()
 
     def clear_targets(self):
-        self.tree.delete(*self.tree.get_children())
         self.targets.clear()
+        self._refresh_tree_order()
 
     def test_click_selected(self):
         selected = self.tree.selection()
@@ -351,6 +375,19 @@ class MultiWindowSenderApp:
         time.sleep(0.1)
         return True
 
+    def _send_line_to_target(self, line, target):
+        ok = self._activate_and_click(target)
+        if not ok:
+            return False
+
+        pyperclip.copy(line)
+        pyautogui.hotkey("ctrl", "v")
+        time.sleep(0.1)
+
+        if self.var_press_enter.get():
+            pyautogui.press("enter")
+        return True
+
     def start_sending(self):
         if not self.targets:
             messagebox.showwarning("缺少目标", "请先抓取并添加至少一个窗口！")
@@ -380,6 +417,9 @@ class MultiWindowSenderApp:
 
     def _send_worker(self, min_sec, max_sec, loops):
         total_sent = 0
+        win_count = len(self.targets)
+        mode = self.var_send_mode.get()
+
         for loop_idx in range(loops):
             if not self.is_running:
                 break
@@ -388,31 +428,24 @@ class MultiWindowSenderApp:
             if self.var_random_line.get():
                 random.shuffle(lines_to_send)
 
-            for line in lines_to_send:
-                if not self.is_running:
-                    break
-
-                for target in self.targets:
+            if mode == "rotate_line":
+                # 轮流分配：第 0 句 -> 窗口 0，第 1 句 -> 窗口 1 ... 第 N 句 -> 窗口 (N % win_count)
+                for line_idx, line in enumerate(lines_to_send):
                     if not self.is_running:
                         break
 
-                    ok = self._activate_and_click(target)
-                    if not ok:
+                    target = self.targets[line_idx % win_count]
+                    sent_ok = self._send_line_to_target(line, target)
+                    if not sent_ok:
                         continue
 
-                    pyperclip.copy(line)
-                    pyautogui.hotkey("ctrl", "v")
-                    time.sleep(0.1)
-
-                    if self.var_press_enter.get():
-                        pyautogui.press("enter")
-
                     total_sent += 1
+                    win_num = (line_idx % win_count) + 1
                     self.root.after(
                         0,
-                        lambda c=total_sent, t=target["title"]: (
+                        lambda c=total_sent, wn=win_num, t=target["title"]: (
                             self.lbl_run_status.config(
-                                text=f"状态：运行中 (已发 {c} 条 -> {t[:10]})",
+                                text=f"状态：运行中 (已发 {c} 条 | 第{wn}窗: {t[:10]})",
                                 foreground="green",
                             )
                         ),
@@ -420,6 +453,33 @@ class MultiWindowSenderApp:
 
                     delay = random.uniform(min_sec, max(min_sec, max_sec))
                     time.sleep(delay)
+            else:
+                # 兼容旧模式：同一句依次发给所有窗口
+                for line in lines_to_send:
+                    if not self.is_running:
+                        break
+
+                    for w_idx, target in enumerate(self.targets):
+                        if not self.is_running:
+                            break
+
+                        sent_ok = self._send_line_to_target(line, target)
+                        if not sent_ok:
+                            continue
+
+                        total_sent += 1
+                        self.root.after(
+                            0,
+                            lambda c=total_sent, wn=w_idx + 1, t=target["title"]: (
+                                self.lbl_run_status.config(
+                                    text=f"状态：运行中 (已发 {c} 条 | 第{wn}窗: {t[:10]})",
+                                    foreground="green",
+                                )
+                            ),
+                        )
+
+                        delay = random.uniform(min_sec, max(min_sec, max_sec))
+                        time.sleep(delay)
 
         self.is_running = False
         self.root.after(0, self._on_finished, total_sent)
