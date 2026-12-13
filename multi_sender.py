@@ -24,8 +24,8 @@ class MultiWindowSenderApp:
 
     def __init__(self, root):
         self.root = root
-        self.root.title("多窗口句柄坐标抓取 & TXT 轮流群发助手")
-        self.root.geometry("840x640")
+        self.root.title("多窗口句柄坐标抓取 & TXT 轮流群发助手 (支持后台不抢鼠标)")
+        self.root.geometry("860x660")
         self.root.resizable(True, True)
 
         self.is_running = False
@@ -114,7 +114,7 @@ class MultiWindowSenderApp:
 
         columns = ("order", "hwnd", "title", "coord", "mode")
         self.tree = ttk.Treeview(
-            frame_list, columns=columns, show="headings", height=7
+            frame_list, columns=columns, show="headings", height=6
         )
         self.tree.heading("order", text="轮次序号")
         self.tree.heading("hwnd", text="窗口句柄 (HWND)")
@@ -124,7 +124,7 @@ class MultiWindowSenderApp:
 
         self.tree.column("order", width=70, anchor="center")
         self.tree.column("hwnd", width=110, anchor="center")
-        self.tree.column("title", width=320, anchor="w")
+        self.tree.column("title", width=330, anchor="w")
         self.tree.column("coord", width=120, anchor="center")
         self.tree.column("mode", width=100, anchor="center")
         self.tree.pack(side="left", fill="both", expand=True)
@@ -145,8 +145,8 @@ class MultiWindowSenderApp:
         ).pack(side="left", padx=5)
         ttk.Button(
             btn_list_ops,
-            text="测试点击选中窗口坐标",
-            command=self.test_click_selected,
+            text="测试发送一行到选中窗口",
+            command=self.test_send_selected,
         ).pack(side="right", padx=2)
 
         # ================= 3. 下部：TXT 导入与发送设置 =================
@@ -166,7 +166,7 @@ class MultiWindowSenderApp:
         )
 
         ttk.Label(frame_txt, text="发送间隔(秒):").grid(
-            row=1, column=0, sticky="e", pady=8
+            row=1, column=0, sticky="e", pady=6
         )
         self.var_interval_min = tk.StringVar(value="1.0")
         ttk.Entry(frame_txt, textvariable=self.var_interval_min, width=6).grid(
@@ -186,7 +186,7 @@ class MultiWindowSenderApp:
             row=1, column=5, sticky="w"
         )
 
-        ttk.Label(frame_txt, text="分配模式:").grid(
+        ttk.Label(frame_txt, text="句序分配:").grid(
             row=2, column=0, sticky="e", pady=4
         )
         self.var_send_mode = tk.StringVar(value="rotate_line")
@@ -203,19 +203,36 @@ class MultiWindowSenderApp:
             value="same_line_all_win",
         ).grid(row=2, column=4, columnspan=2, sticky="w")
 
+        ttk.Label(frame_txt, text="发送方式:").grid(
+            row=3, column=0, sticky="e", pady=4
+        )
+        self.var_exec_mode = tk.StringVar(value="background")
+        ttk.Radiobutton(
+            frame_txt,
+            text="后台静默发 (不抢鼠标/不切窗口，推荐)",
+            variable=self.var_exec_mode,
+            value="background",
+        ).grid(row=3, column=1, columnspan=3, sticky="w")
+        ttk.Radiobutton(
+            frame_txt,
+            text="前台点击+粘贴 (兼容网页/特殊窗口)",
+            variable=self.var_exec_mode,
+            value="foreground",
+        ).grid(row=3, column=4, columnspan=2, sticky="w")
+
         self.var_press_enter = tk.BooleanVar(value=True)
         ttk.Checkbutton(
             frame_txt,
             text="发送后自动按 Enter 回车",
             variable=self.var_press_enter,
-        ).grid(row=3, column=0, columnspan=2, sticky="w", pady=(4, 0))
+        ).grid(row=4, column=0, columnspan=2, sticky="w", pady=(4, 0))
 
         self.var_random_line = tk.BooleanVar(value=False)
         ttk.Checkbutton(
             frame_txt,
             text="打乱 TXT 句序后再轮流发",
             variable=self.var_random_line,
-        ).grid(row=3, column=2, columnspan=2, sticky="w", pady=(4, 0))
+        ).grid(row=4, column=2, columnspan=2, sticky="w", pady=(4, 0))
 
         # ================= 4. 底部：运行控制与日志 =================
         frame_ctrl = ttk.Frame(self.root, padding=10)
@@ -245,7 +262,9 @@ class MultiWindowSenderApp:
         for idx, t in enumerate(self.targets, start=1):
             mode_text = "客户区坐标" if t["mode"] == "client" else "屏幕坐标"
             self.tree.insert(
-                "", "end", values=(idx, t["hwnd"], t["title"], f"({t['x']}, {t['y']})", mode_text)
+                "",
+                "end",
+                values=(idx, t["hwnd"], t["title"], f"({t['x']}, {t['y']})", mode_text),
             )
 
     def start_pick_countdown(self):
@@ -319,13 +338,14 @@ class MultiWindowSenderApp:
         self.targets.clear()
         self._refresh_tree_order()
 
-    def test_click_selected(self):
+    def test_send_selected(self):
         selected = self.tree.selection()
         if not selected:
             messagebox.showinfo("提示", "请先在列表中选中一个窗口！")
             return
         idx = self.tree.index(selected[0])
-        self._activate_and_click(self.targets[idx])
+        sample = self.txt_lines[0] if self.txt_lines else "测试消息"
+        self._send_line_to_target(sample, self.targets[idx])
 
     def load_txt(self):
         path = filedialog.askopenfilename(
@@ -350,7 +370,63 @@ class MultiWindowSenderApp:
             text=f"已加载: {path.split('/')[-1]} (共 {len(lines)} 条有效内容)"
         )
 
-    def _activate_and_click(self, target):
+    def _get_client_xy(self, hwnd, target):
+        if target["mode"] == "client":
+            return int(target["x"]), int(target["y"])
+        return win32gui.ScreenToClient(hwnd, (int(target["x"]), int(target["y"])))
+
+    def _find_child_at_client_xy(self, root_hwnd, cx, cy):
+        """尽量找到坐标所在的最深层子控件句柄，否则退回主窗口句柄"""
+        cur_hwnd = root_hwnd
+        cur_x, cur_y = cx, cy
+        while True:
+            child = win32gui.ChildWindowFromPointEx(
+                cur_hwnd,
+                (cur_x, cur_y),
+                win32con.CWP_SKIPINVISIBLE | win32con.CWP_SKIPTRANSPARENT,
+            )
+            if not child or child == cur_hwnd:
+                break
+            # 转换坐标到子控件客户区
+            sx, sy = win32gui.ClientToScreen(cur_hwnd, (cur_x, cur_y))
+            next_x, next_y = win32gui.ScreenToClient(child, (sx, sy))
+            cur_hwnd = child
+            cur_x, cur_y = next_x, next_y
+        return cur_hwnd, cur_x, cur_y
+
+    def _send_background_no_mouse(self, line, target):
+        """后台静默发送：不移动鼠标、不切换前台窗口"""
+        hwnd = target["hwnd"]
+        if not win32gui.IsWindow(hwnd):
+            return False
+
+        cx, cy = self._get_client_xy(hwnd, target)
+        target_hwnd, tx, ty = self._find_child_at_client_xy(hwnd, cx, cy)
+        lparam_pos = win32api.MAKELONG(max(0, tx), max(0, ty))
+
+        # 向坐标处发送后台点击消息（不移动真实鼠标）
+        win32gui.PostMessage(
+            target_hwnd, win32con.WM_LBUTTONDOWN, win32con.MK_LBUTTON, lparam_pos
+        )
+        time.sleep(0.05)
+        win32gui.PostMessage(target_hwnd, win32con.WM_LBUTTONUP, 0, lparam_pos)
+        time.sleep(0.08)
+
+        # 逐字符发送 WM_CHAR，支持中文及常见符号
+        for ch in line:
+            win32gui.PostMessage(target_hwnd, win32con.WM_CHAR, ord(ch), 0)
+            time.sleep(0.01)
+
+        if self.var_press_enter.get():
+            time.sleep(0.05)
+            win32gui.PostMessage(target_hwnd, win32con.WM_KEYDOWN, win32con.VK_RETURN, 0)
+            time.sleep(0.03)
+            win32gui.PostMessage(target_hwnd, win32con.WM_KEYUP, win32con.VK_RETURN, 0)
+
+        return True
+
+    def _send_foreground_click_paste(self, line, target):
+        """前台点击+粘贴：兼容网页/部分不支持后台 WM_CHAR 的窗口"""
         hwnd = target["hwnd"]
         if not win32gui.IsWindow(hwnd):
             return False
@@ -373,12 +449,6 @@ class MultiWindowSenderApp:
 
         pyautogui.click(sx, sy)
         time.sleep(0.1)
-        return True
-
-    def _send_line_to_target(self, line, target):
-        ok = self._activate_and_click(target)
-        if not ok:
-            return False
 
         pyperclip.copy(line)
         pyautogui.hotkey("ctrl", "v")
@@ -387,6 +457,11 @@ class MultiWindowSenderApp:
         if self.var_press_enter.get():
             pyautogui.press("enter")
         return True
+
+    def _send_line_to_target(self, line, target):
+        if self.var_exec_mode.get() == "background":
+            return self._send_background_no_mouse(line, target)
+        return self._send_foreground_click_paste(line, target)
 
     def start_sending(self):
         if not self.targets:
@@ -429,7 +504,6 @@ class MultiWindowSenderApp:
                 random.shuffle(lines_to_send)
 
             if mode == "rotate_line":
-                # 轮流分配：第 0 句 -> 窗口 0，第 1 句 -> 窗口 1 ... 第 N 句 -> 窗口 (N % win_count)
                 for line_idx, line in enumerate(lines_to_send):
                     if not self.is_running:
                         break
@@ -454,7 +528,6 @@ class MultiWindowSenderApp:
                     delay = random.uniform(min_sec, max(min_sec, max_sec))
                     time.sleep(delay)
             else:
-                # 兼容旧模式：同一句依次发给所有窗口
                 for line in lines_to_send:
                     if not self.is_running:
                         break
